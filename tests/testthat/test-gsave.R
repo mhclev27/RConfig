@@ -84,6 +84,7 @@ test_that("gsave passes the output check on a normal save", {
   expected_paths = c(
     file.path(out_dir, "normal_plot.png"),
     file.path(component_dir, "plot.pdf"),
+    file.path(component_dir, "plot_nolegend.pdf"),
     file.path(component_dir, "plotObject.RDS"),
     file.path(component_dir, "plotDF_points.csv"),
     file.path(component_dir, "readme.txt")
@@ -228,4 +229,65 @@ test_that("gsave errors listing each output a mocked device failed to write", {
     regexp = "plotObject.RDS",
     fixed = TRUE
   )
+})
+
+# gsave_No_Legend_PDF -----------------------------------------------------------------------------
+
+test_that("the no-legend PDF is narrower by the legend's width", {
+  legend_plot = ggplot2::ggplot(
+    data = mtcars,
+    mapping = ggplot2::aes(x = wt, y = mpg, colour = factor(cyl))
+  ) +
+    ggplot2::geom_point()
+
+  plain_plot = ggplot2::ggplot(
+    data = mtcars,
+    mapping = ggplot2::aes(x = wt, y = mpg)
+  ) +
+    ggplot2::geom_point()
+
+  legend_size = gsave_legend_size(
+    plot = legend_plot,
+    no_legend_plot = gsave_drop_legend(legend_plot)
+  )
+
+  plain_size = gsave_legend_size(
+    plot = plain_plot,
+    no_legend_plot = gsave_drop_legend(plain_plot)
+  )
+
+  expect_gt(legend_size[["w"]], 0.3)
+  expect_equal(legend_size[["h"]], 0)
+  expect_equal(plain_size[["w"]], 0)
+  expect_null(gsave_drop_legend(grid::nullGrob()))
+})
+
+test_that("gsave writes plot_nolegend.pdf for a patchwork with collected legends", {
+  skip_if_not_installed("patchwork")
+  out_dir = local_test_dir()
+
+  base_plot = ggplot2::ggplot(
+    data = mtcars,
+    mapping = ggplot2::aes(x = wt, y = mpg, colour = factor(cyl))
+  ) +
+    ggplot2::geom_point()
+
+  combined_plot = patchwork::wrap_plots(
+    base_plot,
+    base_plot,
+    guides = "collect"
+  )
+
+  suppressMessages(capture.output(gsave(
+    title = "patch_plot",
+    plot = combined_plot,
+    dir = out_dir,
+    w = 4,
+    h = 2,
+    dfs = NULL,
+    dpi = 72,
+    type = ".png"
+  )))
+
+  expect_true(file.exists(file.path(out_dir, "patch_plot", "plot_nolegend.pdf")))
 })
