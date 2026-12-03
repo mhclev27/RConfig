@@ -97,6 +97,32 @@ gsave_drop_legend = function(plot) {
 }
 
 
+# Drop the title, subtitle and caption from a ggplot or patchwork, including a patchwork's
+# plot_annotation() text; NULL for any other object. Axis titles and tags are kept.
+gsave_drop_titles = function(plot) {
+  no_titles = ggplot2::labs(
+    title = NULL,
+    subtitle = NULL,
+    caption = NULL
+  )
+
+  if (inherits(plot, "patchwork")) {
+    no_annotation = patchwork::plot_annotation(
+      title = NULL,
+      subtitle = NULL,
+      caption = NULL
+    )
+    return((plot & no_titles) + no_annotation)
+  }
+
+  if (inherits(plot, "ggplot")) {
+    return(plot + no_titles)
+  }
+
+  NULL
+}
+
+
 # Sum the fixed (non-null) widths or heights of a gtable, in inches.
 gsave_fixed_size = function(sizes, axis) {
   fixed = grid::unitType(sizes) != "null"
@@ -111,10 +137,11 @@ gsave_fixed_size = function(sizes, axis) {
 }
 
 
-# Width and height (inches) the legend takes up: the drawn plot's fixed widths and heights
-# minus those of the same plot without legends. Panels sized by null units are left out of
-# both, so only the legend and its spacing are measured.
-gsave_legend_size = function(plot, no_legend_plot) {
+# Width and height (inches) the removed elements (legend, titles) took up: the drawn plot's
+# fixed widths and heights minus those of the reduced plot. Panels sized by null units are
+# left out of both, so only the removed elements and their spacing are measured.
+gsave_removed_size = function(plot,
+                              reduced_plot) {
   to_gtable = function(x) {
     if (inherits(x, "patchwork")) {
       return(patchwork::patchworkGrob(x))
@@ -127,12 +154,43 @@ gsave_legend_size = function(plot, no_legend_plot) {
   on.exit(grDevices::dev.off(measure_device), add = TRUE)
 
   full = to_gtable(plot)
-  bare = to_gtable(no_legend_plot)
+  bare = to_gtable(reduced_plot)
 
   c(
     w = max(0, gsave_fixed_size(full$widths, "width") - gsave_fixed_size(bare$widths, "width")),
     h = max(0, gsave_fixed_size(full$heights, "height") - gsave_fixed_size(bare$heights, "height"))
   )
+}
+
+
+# Save a reduced copy of `plot` (legend and/or titles removed) as a cairo PDF, shrunk by the
+# space the removed elements took so fixed-size panels keep their size. Returns the path.
+gsave_save_reduced_pdf = function(path,
+                                  plot,
+                                  reduced_plot,
+                                  w_in,
+                                  h_in,
+                                  units) {
+
+  removed_size = gsave_removed_size(
+    plot = plot,
+    reduced_plot = reduced_plot
+  )
+
+  reduced_w = max(0.5, w_in - removed_size[["w"]])
+  reduced_h = max(0.5, h_in - removed_size[["h"]])
+
+  ggsave(
+    path,
+    plot = reduced_plot,
+    width = reduced_w,
+    height = reduced_h,
+    units = units,
+    limitsize = FALSE,
+    device = cairo_pdf
+  )
+
+  path
 }
 
 
@@ -184,7 +242,9 @@ gsave_raster_device = function(path) {
 #'
 #' Saves `plot` to `dir` as `type` (default .jpeg), plus a companion PDF
 #' (unless `type` is already .pdf), a second PDF with every legend removed
-#' (`plot_nolegend.pdf`), the plot object as an RDS, any data
+#' (`plot_nolegend.pdf`), two PDFs without the title, subtitle and caption
+#' (`plot_notitle.pdf` with the legend, `plot_notitle_nolegend.pdf` without it;
+#' switched off by `notitle_pdfs = FALSE`), the plot object as an RDS, any data
 #' frames in `dfs` as CSVs, an optional `plot_bundle_object` as
 #' `plot_bundle_object.rds`, and an optional `desc` as a readme.txt — all inside
 #' a subfolder named after `title`.
@@ -207,15 +267,22 @@ gsave_raster_device = function(path) {
 #' @param desc Optional description saved as `readme.txt` alongside the plot.
 #' @param type File extension for the primary saved plot (default ".jpeg").
 #' @param units Units for `w`/`h`: "px"/"pixels", or anything else treated as inches.
+#' @param notitle_pdfs Whether to also write `plot_notitle.pdf` and
+#'   `plot_notitle_nolegend.pdf` (PDF only; needs `additional_info = TRUE`).
+#'   Defaults to `TRUE`.
 #' @details With `additional_info = TRUE` and a ggplot or patchwork `plot`,
 #'   `plot_nolegend.pdf` is the same plot with `legend.position = "none"`,
 #'   saved narrower (or shorter) by the space the legend took, measured from the
-#'   drawn plot, so fixed-size panels keep their size. For any other plot
-#'   object it is not written.
+#'   drawn plot, so fixed-size panels keep their size. With `notitle_pdfs = TRUE`
+#'   `plot_notitle.pdf` drops the title, subtitle and caption (for a patchwork,
+#'   those of every subplot and of `plot_annotation()`; axis titles and tags are
+#'   kept), saved shorter by the space they took, and `plot_notitle_nolegend.pdf`
+#'   also drops every legend. For any other plot object none of these is written.
 #'
 #'   After writing, `gsave()` verifies that every file it was asked to
 #'   produce exists and is non-empty: the primary plot file, and with
-#'   `additional_info = TRUE` the companion `plot.pdf`, `plot_nolegend.pdf`, `plotObject.RDS`, each
+#'   `additional_info = TRUE` the companion `plot.pdf`, `plot_nolegend.pdf`,
+#'   `plot_notitle.pdf`, `plot_notitle_nolegend.pdf`, `plotObject.RDS`, each
 #'   `plotDF_<name>.csv`, `plot_bundle_object.rds` and `readme.txt` when they
 #'   apply. If any is missing it stops with an error listing each missing path
 #'   and its character length.
@@ -247,10 +314,15 @@ gsave = function(title,
                  type = ".jpeg",
                  units = "inches",
                  plot_bundle_object = NULL,
-                 overwrite = TRUE){
+                 overwrite = TRUE,
+                 notitle_pdfs = TRUE){
 
   if (!is.logical(overwrite) || length(overwrite) != 1 || is.na(overwrite)) {
     stop("overwrite must be TRUE or FALSE.", call. = FALSE)
+  }
+
+  if (!is.logical(notitle_pdfs) || length(notitle_pdfs) != 1 || is.na(notitle_pdfs)) {
+    stop("notitle_pdfs must be TRUE or FALSE.", call. = FALSE)
   }
 
   if (!is.null(plot_bundle_object) && !isTRUE(additional_info)) {
@@ -359,22 +431,40 @@ gsave = function(title,
 
     no_legend_plot = gsave_drop_legend(plot)
 
-    if (!is.null(no_legend_plot)) {
-      legend_size = gsave_legend_size(
+    reduced_plots = list(plot_nolegend.pdf = no_legend_plot)
+
+    if (isTRUE(notitle_pdfs)) {
+      no_title_plot = gsave_drop_titles(plot)
+      no_title_no_legend_plot = gsave_drop_legend(no_title_plot)
+
+      reduced_plots = c(
+        reduced_plots,
+        list(
+          plot_notitle.pdf = no_title_plot,
+          plot_notitle_nolegend.pdf = no_title_no_legend_plot
+        )
+      )
+    }
+
+    for (reduced_name in names(reduced_plots)) {
+
+      reduced_plot = reduced_plots[[reduced_name]]
+
+      if (is.null(reduced_plot)) {
+        next
+      }
+
+      reduced_path = gsave_save_reduced_pdf(
+        path = file.path(additional_info, reduced_name),
         plot = plot,
-        no_legend_plot = no_legend_plot
+        reduced_plot = reduced_plot,
+        w_in = w_in,
+        h_in = h_in,
+        units = units_used
       )
-      no_legend_path = file.path(additional_info, "plot_nolegend.pdf")
-      output_paths = c(output_paths, no_legend_path)
-      ggsave(
-        no_legend_path,
-        plot = no_legend_plot,
-        width = max(0.5, w_in - legend_size[["w"]]),
-        height = max(0.5, h_in - legend_size[["h"]]),
-        units = units_used,
-        limitsize = FALSE,
-        device = cairo_pdf
-      )
+
+      output_paths = c(output_paths, reduced_path)
+
     }
     
     cat("\nsaved!")

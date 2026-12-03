@@ -85,6 +85,8 @@ test_that("gsave passes the output check on a normal save", {
     file.path(out_dir, "normal_plot.png"),
     file.path(component_dir, "plot.pdf"),
     file.path(component_dir, "plot_nolegend.pdf"),
+    file.path(component_dir, "plot_notitle.pdf"),
+    file.path(component_dir, "plot_notitle_nolegend.pdf"),
     file.path(component_dir, "plotObject.RDS"),
     file.path(component_dir, "plotDF_points.csv"),
     file.path(component_dir, "readme.txt")
@@ -246,14 +248,14 @@ test_that("the no-legend PDF is narrower by the legend's width", {
   ) +
     ggplot2::geom_point()
 
-  legend_size = gsave_legend_size(
+  legend_size = gsave_removed_size(
     plot = legend_plot,
-    no_legend_plot = gsave_drop_legend(legend_plot)
+    reduced_plot = gsave_drop_legend(legend_plot)
   )
 
-  plain_size = gsave_legend_size(
+  plain_size = gsave_removed_size(
     plot = plain_plot,
-    no_legend_plot = gsave_drop_legend(plain_plot)
+    reduced_plot = gsave_drop_legend(plain_plot)
   )
 
   expect_gt(legend_size[["w"]], 0.3)
@@ -290,4 +292,97 @@ test_that("gsave writes plot_nolegend.pdf for a patchwork with collected legends
   )))
 
   expect_true(file.exists(file.path(out_dir, "patch_plot", "plot_nolegend.pdf")))
+})
+
+# gsave_No_Title_PDF ------------------------------------------------------------------------------
+
+test_that("the no-title PDFs drop title, subtitle and caption and are shorter", {
+  titled_plot = ggplot2::ggplot(
+    data = mtcars,
+    mapping = ggplot2::aes(x = wt, y = mpg, colour = factor(cyl))
+  ) +
+    ggplot2::geom_point() +
+    ggplot2::labs(
+      title = "Title",
+      subtitle = "Subtitle",
+      caption = "Caption"
+    )
+
+  no_title_plot = gsave_drop_titles(titled_plot)
+
+  no_title_size = gsave_removed_size(
+    plot = titled_plot,
+    reduced_plot = no_title_plot
+  )
+
+  both_size = gsave_removed_size(
+    plot = titled_plot,
+    reduced_plot = gsave_drop_legend(no_title_plot)
+  )
+
+  expect_null(no_title_plot$labels$title)
+  expect_null(no_title_plot$labels$subtitle)
+  expect_null(no_title_plot$labels$caption)
+  expect_equal(no_title_plot$labels$x, titled_plot$labels$x)
+  expect_gt(no_title_size[["h"]], 0.3)
+  expect_equal(no_title_size[["w"]], 0)
+  expect_gt(both_size[["w"]], 0.3)
+  expect_null(gsave_drop_titles(grid::nullGrob()))
+})
+
+test_that("gsave drops patchwork annotation titles in the no-title PDFs", {
+  skip_if_not_installed("patchwork")
+
+  base_plot = make_test_plot() +
+    ggplot2::labs(title = "Sub")
+
+  combined_plot = patchwork::wrap_plots(
+    base_plot,
+    base_plot
+  ) +
+    patchwork::plot_annotation(
+      title = "Overall",
+      caption = "Bottom"
+    )
+
+  no_title_plot = gsave_drop_titles(combined_plot)
+
+  expect_null(no_title_plot$patches$annotation$title)
+  expect_null(no_title_plot$patches$annotation$caption)
+  expect_null(no_title_plot[[1]]$labels$title)
+})
+
+test_that("notitle_pdfs = FALSE skips the no-title PDFs and is validated", {
+  out_dir = local_test_dir()
+
+  suppressMessages(capture.output(gsave(
+    title = "off_plot",
+    plot = make_test_plot(),
+    dir = out_dir,
+    w = 2,
+    h = 2,
+    dfs = NULL,
+    dpi = 72,
+    type = ".png",
+    notitle_pdfs = FALSE
+  )))
+
+  component_dir = file.path(out_dir, "off_plot")
+
+  expect_true(file.exists(file.path(component_dir, "plot_nolegend.pdf")))
+  expect_false(file.exists(file.path(component_dir, "plot_notitle.pdf")))
+  expect_false(file.exists(file.path(component_dir, "plot_notitle_nolegend.pdf")))
+
+  expect_error(
+    gsave(
+      title = "bad_plot",
+      plot = make_test_plot(),
+      dir = out_dir,
+      w = 2,
+      h = 2,
+      dfs = NULL,
+      notitle_pdfs = NA
+    ),
+    "notitle_pdfs must be TRUE or FALSE"
+  )
 })
